@@ -108,13 +108,14 @@ use inversebetamod
  LOGICAL, INTENT(IN) :: transit, verbose
  REAL(8), INTENT(IN) :: a, b, xe, xw
  REAL(8), INTENT(OUT) :: efinal, wfinal
- REAL(8) :: etrial, eprec, REval
- REAL(8) :: wtrial, wprec, RWval
+ REAL(8) :: etrial, eprec, REval, enew, elo, ehi
+ REAL(8) :: wtrial, wprec, RWval, wnew, wlo, whi
  REAL(8) :: beta_log
- LOGICAL :: process
+ LOGICAL :: process, ebisect, wbisect
  REAL(8), PARAMETER :: etol = 1.0D-3 		   ! Tolerance in precision of e
  REAL(8), PARAMETER :: wtol = 6.283185307179586D-3 ! Tolerance in precision of w
  REAL(8), PARAMETER :: twopi = 6.283185307179586D0
+ INTEGER, PARAMETER :: imax = 1000		   ! Maximum number of iterations
 
  ! Initialize with assumption of no errors
  process = .TRUE.
@@ -152,17 +153,48 @@ use inversebetamod
      ! Define an intial starting point for the e iteration
      etrial = xe*0.5D0	! Start Newton's method from e_1 = xe/2
      eprec = 1.0D0	! Precision of first trial set to unity
+     elo = 0.0D0	! Bracket [elo,ehi] on the root
+     ehi = 1.0D0
+     ebisect = .FALSE.
      i = 1
      IF ( verbose ) THEN
        write(*,*) 'i delta(e_i) e_i'
        write(*,*) 1,eprec,etrial
      END IF
-     ! Perform Newton's method on e
-     DO WHILE ( eprec .GT. etol )
+     ! Perform Newton's method on e, safeguarded by bisection
+     DO WHILE ( eprec .GT. etol .AND. i .LT. imax )
        i = i + 1
        call eratio(a,b,etrial,xe,REval)
-       eprec = DABS(REval)
-       etrial = etrial - REval
+       ! REval has the sign of CDF(e)-xe, so it tells on which side of the
+       ! root etrial lies
+       IF ( REval .GT. 0.0D0 ) THEN
+         ehi = etrial
+       ELSE IF ( REval .LT. 0.0D0 ) THEN
+         elo = etrial
+       END IF
+       enew = etrial - REval
+       ! Switch to bisection once a Newton step leaves the bracket (or is NaN)
+       IF ( REval .NE. 0.0D0 .AND. .NOT. (enew .GT. elo .AND. enew .LT. ehi) ) THEN
+         ebisect = .TRUE.
+       END IF
+       IF ( .NOT. ebisect .OR. REval .EQ. 0.0D0 ) THEN
+         eprec = DABS(REval)
+         ! Where the CDF is steep (near e=0 for a<1, near e=1 for b<2), a
+         ! small step that more than doubles the distance of e from 0 (or 1)
+         ! does not mean that the root is close
+         IF ( enew .GT. 2.0D0*etrial .OR. &
+              (1.0D0-enew) .GT. 2.0D0*(1.0D0-etrial) ) THEN
+           eprec = 1.0D0
+         END IF
+       ELSE
+         ! Bisect until the bracket is narrower than etol, then keep the
+         ! last Newton step if it lies inside the bracket
+         eprec = ehi - elo
+         IF ( eprec .GT. etol .OR. .NOT. (enew .GT. elo .AND. enew .LT. ehi) ) THEN
+           enew = 0.5D0*(elo + ehi)
+         END IF
+       END IF
+       etrial = enew
        IF ( verbose ) THEN
          write(*,*) i,eprec,etrial
        END IF
@@ -176,17 +208,40 @@ use inversebetamod
      ! Define an intial starting point for the w iteration
      wtrial = xw*twopi	! Start Newton's method from w_1 = xw*2pi
      wprec = 1.0D0	! Precision of first trial set to unity
+     wlo = 0.0D0	! Bracket [wlo,whi] on the root
+     whi = twopi
+     wbisect = .FALSE.
      i = 1
      IF ( verbose ) THEN
        write(*,*) 'i delta(w_i) w_i'
        write(*,*) 1,wprec,wtrial
      END IF
-     ! Perform Newton's method on w
-     DO WHILE ( wprec .GT. wtol )
+     ! Perform Newton's method on w, safeguarded by bisection
+     DO WHILE ( wprec .GT. wtol .AND. i .LT. imax )
        i = i + 1
        call wratio(efinal,wtrial,xw,RWval)
-       wprec = DABS(RWval)
-       wtrial = wtrial - RWval
+       ! RWval has the sign of CDF(w|e)-xw
+       IF ( RWval .GT. 0.0D0 ) THEN
+         whi = wtrial
+       ELSE IF ( RWval .LT. 0.0D0 ) THEN
+         wlo = wtrial
+       END IF
+       wnew = wtrial - RWval
+       ! Switch to bisection once a Newton step leaves the bracket (or is NaN)
+       IF ( RWval .NE. 0.0D0 .AND. .NOT. (wnew .GT. wlo .AND. wnew .LT. whi) ) THEN
+         wbisect = .TRUE.
+       END IF
+       IF ( .NOT. wbisect .OR. RWval .EQ. 0.0D0 ) THEN
+         wprec = DABS(RWval)
+       ELSE
+         ! Bisect until the bracket is narrower than wtol, then keep the
+         ! last Newton step if it lies inside the bracket
+         wprec = whi - wlo
+         IF ( wprec .GT. wtol .OR. .NOT. (wnew .GT. wlo .AND. wnew .LT. whi) ) THEN
+           wnew = 0.5D0*(wlo + whi)
+         END IF
+       END IF
+       wtrial = wnew
        IF ( verbose ) THEN
          write(*,*) i,wprec,wtrial
        END IF

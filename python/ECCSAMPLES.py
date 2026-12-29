@@ -63,6 +63,7 @@ def ecc_sample(transit,verbose,alpha,beta,xe,xw):
   etol = 1.0e-3 		          # Tolerance in precision of e
   wtol = 6.283185307179586e-3 # Tolerance in precision of w
   twopi = 2.0*(np.pi)
+  imax = 1000                 # Maximum number of iterations
   # Initialize with assumption of no errors
   process = 1
   # Check uniform variates are valid
@@ -87,16 +88,41 @@ def ecc_sample(transit,verbose,alpha,beta,xe,xw):
         print 'Planet is assumed to be transiting'
       etrial = xe*0.5   # Start Newton's method from e_1 = xe/2
       eprec = 1.0       # Precision of first trial set to unity
+      elo = 0.0         # Bracket [elo,ehi] on the root
+      ehi = 1.0
+      ebisect = 0
       i = 1
       if verbose == 1:
         print 'i delta(e_i) e_i'
         print 1,eprec,etrial
-      # Perform Newton's method on e
-      while eprec > etol:
+      # Perform Newton's method on e, safeguarded by bisection
+      while eprec > etol and i < imax:
         i = i + 1
         REval = e_ratio(alpha,beta,etrial,xe)
-        eprec = abs(REval)
-        etrial = etrial - REval
+        # REval has the sign of CDF(e)-xe, so it tells on which side of the
+        # root etrial lies
+        if REval > 0:
+          ehi = etrial
+        elif REval < 0:
+          elo = etrial
+        enew = etrial - REval
+        # Switch to bisection once a Newton step leaves the bracket (or is NaN)
+        if REval != 0 and not (enew > elo and enew < ehi):
+          ebisect = 1
+        if ebisect == 0 or REval == 0:
+          eprec = abs(REval)
+          # Where the CDF is steep (near e=0 for a<1, near e=1 for b<2), a
+          # small step that more than doubles the distance of e from 0 (or 1)
+          # does not mean that the root is close
+          if enew > 2.0*etrial or (1.0-enew) > 2.0*(1.0-etrial):
+            eprec = 1.0
+        else:
+          # Bisect until the bracket is narrower than etol, then keep the
+          # last Newton step if it lies inside the bracket
+          eprec = ehi - elo
+          if eprec > etol or not (enew > elo and enew < ehi):
+            enew = 0.5*(elo + ehi)
+        etrial = enew
         if verbose == 1:
           print i,eprec,etrial
       # Define final e value
@@ -106,16 +132,35 @@ def ecc_sample(transit,verbose,alpha,beta,xe,xw):
       # Define an initial starting point for the w iteration
       wtrial = xw*twopi
       wprec = 1.0
+      wlo = 0.0         # Bracket [wlo,whi] on the root
+      whi = twopi
+      wbisect = 0
       i = 1
       if verbose == 1:
         print 'i delta(w_i) w_i'
         print 1,wprec,wtrial
-      # Perform Newton's method on w
-      while wprec > wtol:
+      # Perform Newton's method on w, safeguarded by bisection
+      while wprec > wtol and i < imax:
         i = i + 1
         RWval = w_ratio(efinal,wtrial,xw)
-        wprec = abs(RWval)
-        wtrial = wtrial - RWval
+        # RWval has the sign of CDF(w|e)-xw
+        if RWval > 0:
+          whi = wtrial
+        elif RWval < 0:
+          wlo = wtrial
+        wnew = wtrial - RWval
+        # Switch to bisection once a Newton step leaves the bracket (or is NaN)
+        if RWval != 0 and not (wnew > wlo and wnew < whi):
+          wbisect = 1
+        if wbisect == 0 or RWval == 0:
+          wprec = abs(RWval)
+        else:
+          # Bisect until the bracket is narrower than wtol, then keep the
+          # last Newton step if it lies inside the bracket
+          wprec = whi - wlo
+          if wprec > wtol or not (wnew > wlo and wnew < whi):
+            wnew = 0.5*(wlo + whi)
+        wtrial = wnew
         if verbose == 1:
           print i,wprec,wtrial
         wfinal = wtrial
